@@ -96,18 +96,26 @@ class CasambiLight(CasambiEntity, LightEntity, metaclass=ABCMeta):
         mode_str = (unit.unitType.mode or "").upper()
         model_str = (unit.unitType.model or "").upper()
         
+        _LOGGER.debug(
+            "Detecting capabilities for %s: mode='%s', model='%s', controls=%s",
+            unit.name, mode_str, model_str, unit_modes
+        )
+        
         # Enhanced RGBW detection - check multiple patterns
         is_rgbw = False
         rgbw_patterns = ["RGBW", "RGB/WHITE", "RGB,WHITE", "RGB, WHITE", "RGB AND WHITE"]
         
         # Check fixture mode string
         if any(pattern in mode_str for pattern in rgbw_patterns):
+            _LOGGER.info("Detected RGBW via mode string: %s", mode_str)
             is_rgbw = True
         # Check model string
         elif any(pattern in model_str for pattern in rgbw_patterns):
+            _LOGGER.info("Detected RGBW via model string: %s", model_str)
             is_rgbw = True
         # Check control types (original logic)
         elif UnitControlType.RGB in unit_modes and UnitControlType.WHITE in unit_modes:
+            _LOGGER.info("Detected RGBW via control types (RGB + WHITE)")
             is_rgbw = True
         
         if is_rgbw:
@@ -128,6 +136,7 @@ class CasambiLight(CasambiEntity, LightEntity, metaclass=ABCMeta):
             else:
                 supported.add(ColorMode.UNKNOWN)
         
+        _LOGGER.debug("Final supported color modes for %s: %s", unit.name, supported)
         return supported
 
     def _mode_helper(self, modes: set[ColorMode] | set[str] | None) -> str:
@@ -193,12 +202,10 @@ class CasambiLightUnit(CasambiLight, CasambiUnitEntity):
     def rgbw_color(self) -> tuple[int, int, int, int] | None:
         """Return the rgbw color of the unit."""
         unit = cast("Unit", self._obj)
-        if (
-            unit.state is not None
-            and unit.state.rgb is not None
-            and unit.state.white is not None
-        ):
-            return (*unit.state.rgb, unit.state.white)
+        if unit.state is not None:
+            rgb = unit.state.rgb if unit.state.rgb is not None else (0, 0, 0)
+            white = unit.state.white if unit.state.white is not None else 0
+            return (*rgb, white)
         return None
 
     @property

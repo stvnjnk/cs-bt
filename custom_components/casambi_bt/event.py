@@ -54,23 +54,44 @@ async def async_setup_entry(
 
 def get_button_count(unit: Unit, raw_data: dict | None) -> int:
     """Determine number of buttons from switchConfig or model defaults."""
-    if raw_data:
-        units = raw_data.get("network", {}).get("units", [])
-        unit_data = next((u for u in units if u.get("deviceID") == unit.deviceId), None)
-        if unit_data and "switchConfig" in unit_data:
-            buttons = unit_data["switchConfig"].get("buttons", [])
-            if buttons:
-                # Button type is 0-indexed, so max type + 1 = count
-                return max(b.get("type", 0) for b in buttons) + 1
     
-    # Model-specific defaults
+    # First priority: Model-specific defaults (most reliable)
     model_upper = (unit.unitType.model or "").upper()
-    if "SI-D1CB103" in model_upper:  # SIQITECH 6-button
+    _LOGGER.debug("Checking button count for model: %s", model_upper)
+    
+    if "SI-D1CB103" in model_upper or "SI-D1CB-103" in model_upper:
+        _LOGGER.info("Detected SIQITECH 6-button switch (SI-D1CB103)")
         return 6
-    if "SI-D1CB" in model_upper:  # Other SIQITECH models
+    if "SI-D1CB" in model_upper:
+        _LOGGER.info("Detected SIQITECH 4-button switch")
         return 4
     
+    # Second priority: switchConfig from raw network data
+    if raw_data:
+        try:
+            units = raw_data.get("network", {}).get("units", [])
+            unit_data = next((u for u in units if u.get("deviceID") == unit.deviceId), None)
+            if unit_data and "switchConfig" in unit_data:
+                switch_config = unit_data["switchConfig"]
+                
+                # Try to get button count from buttons array
+                if "buttons" in switch_config:
+                    buttons = switch_config["buttons"]
+                    if buttons and isinstance(buttons, list):
+                        # Count unique button indices
+                        button_count = len(buttons)
+                        _LOGGER.debug("Found %d buttons in switchConfig", button_count)
+                        if button_count > 0:
+                            return button_count
+                
+                # Try to get from numberOfButtons field
+                if "numberOfButtons" in switch_config:
+                    return switch_config["numberOfButtons"]
+        except Exception as e:
+            _LOGGER.warning("Error parsing switchConfig: %s", e)
+    
     # Default fallback
+    _LOGGER.info("Using default button count of 4 for model: %s", model_upper)
     return 4
 
 
