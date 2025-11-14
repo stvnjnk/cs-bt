@@ -51,8 +51,17 @@ async def async_setup_entry(
     """Create the Casambi light entities."""
     casa_api: CasambiApi = hass.data[DOMAIN][config_entry.entry_id]
 
+    # Import button switch detection helper
+    from . import is_button_switch_device
+    
+    # Filter: exclude button switches from light platform
+    light_units = [
+        u for u in casa_api.get_units(CASA_LIGHT_CTRL_TYPES)
+        if not is_button_switch_device(u)
+    ]
+    
     light_entities: list[CasambiLight] = [
-        CasambiLightUnit(casa_api, u) for u in casa_api.get_units(CASA_LIGHT_CTRL_TYPES)
+        CasambiLightUnit(casa_api, u) for u in light_units
     ]
 
     group_entities: list[CasambiLight] = []
@@ -84,16 +93,33 @@ class CasambiLight(CasambiEntity, LightEntity, metaclass=ABCMeta):
     def _capabilities_helper(self, unit: Unit) -> set[str]:
         supported: set[str] = set()
         unit_modes = [uc.type for uc in unit.unitType.controls]
-
-        if UnitControlType.RGB in unit_modes and UnitControlType.WHITE in unit_modes:
+        mode_str = (unit.unitType.mode or "").upper()
+        model_str = (unit.unitType.model or "").upper()
+        
+        # Enhanced RGBW detection - check multiple patterns
+        is_rgbw = False
+        rgbw_patterns = ["RGBW", "RGB/WHITE", "RGB,WHITE", "RGB, WHITE", "RGB AND WHITE"]
+        
+        # Check fixture mode string
+        if any(pattern in mode_str for pattern in rgbw_patterns):
+            is_rgbw = True
+        # Check model string
+        elif any(pattern in model_str for pattern in rgbw_patterns):
+            is_rgbw = True
+        # Check control types (original logic)
+        elif UnitControlType.RGB in unit_modes and UnitControlType.WHITE in unit_modes:
+            is_rgbw = True
+        
+        if is_rgbw:
             supported.add(ColorMode.RGBW)
         elif UnitControlType.RGB in unit_modes:
             supported.add(ColorMode.RGB)
+            
         if UnitControlType.TEMPERATURE in unit_modes:
             supported.add(ColorMode.COLOR_TEMP)
         if UnitControlType.XY in unit_modes:
             supported.add(ColorMode.XY)
-
+        
         if len(supported) == 0:
             if UnitControlType.DIMMER in unit_modes:
                 supported.add(ColorMode.BRIGHTNESS)
@@ -101,7 +127,7 @@ class CasambiLight(CasambiEntity, LightEntity, metaclass=ABCMeta):
                 supported.add(ColorMode.ONOFF)
             else:
                 supported.add(ColorMode.UNKNOWN)
-
+        
         return supported
 
     def _mode_helper(self, modes: set[ColorMode] | set[str] | None) -> str:

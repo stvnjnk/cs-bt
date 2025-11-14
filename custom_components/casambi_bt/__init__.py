@@ -6,7 +6,7 @@ import asyncio
 from collections.abc import Callable, Iterable
 import logging
 from pathlib import Path
-from typing import Final
+from typing import Any, Final
 
 from CasambiBt import Casambi, Group, Scene, Unit, UnitControlType
 from CasambiBt.errors import AuthenticationError, BluetoothError, NetworkNotFoundError
@@ -57,6 +57,22 @@ def get_cache_dir(hass: HomeAssistant) -> Path:
     return conf_path / ".storage" / DOMAIN
 
 
+def is_button_switch_device(unit: Unit) -> bool:
+    """Identify if a unit is a button switch (not a controllable light/relay)."""
+    mode = (unit.unitType.mode or "").upper()
+    model = (unit.unitType.model or "").upper()
+    vendor = (unit.unitType.manufacturer or "").upper()
+    
+    # Known button switch patterns
+    button_switch_indicators = [
+        "ELEMENTS" in mode,  # PWM/Elements
+        "SIQITECH" in vendor and "SI-D1CB" in model,  # SIQITECH switches
+        "BUTTON" in mode and "SWITCH" in mode,
+    ]
+    
+    return any(button_switch_indicators)
+
+
 class CasambiApi:
     """Defines a Casambi API."""
 
@@ -76,6 +92,7 @@ class CasambiApi:
         self.casa: Casambi = Casambi(get_async_client(hass), get_cache_dir(hass))
 
         self._callback_map: dict[int, list[Callable[[Unit], None]]] = {}
+        self._switch_event_callbacks: dict[int, list[Callable]] = {}
         self._cancel_bluetooth_callback: Callable[[], None] | None = None
         self._reconnect_lock = asyncio.Lock()
         self._first_disconnect = True
@@ -99,6 +116,7 @@ class CasambiApi:
 
             self.casa.registerDisconnectCallback(self._casa_disconnect)
             self.casa.registerUnitChangedHandler(self._unit_changed_handler)
+            self.casa.registerSwitchEventHandler(self._switch_event_handler)
 
             await self.casa.connect(device, self.password)
             self._first_disconnect = True
@@ -166,6 +184,7 @@ class CasambiApi:
             except Exception:
                 _LOGGER.exception("Error during disconnect.")
             self.casa.unregisterUnitChangedHandler(self._unit_changed_handler)
+            self.casa.unregisterSwitchEventHandler(self._switch_event_handler)
 
     @callback
     def _casa_disconnect(self) -> None:
@@ -228,12 +247,59 @@ class CasambiApi:
         """
         self._callback_map[unit.deviceId].remove(c)
 
+    def register_switch_event_updates(self, unit_id: int, callback: Callable) -> None:
+        """Register a callback for switch event updates.
+
+        :param unit_id: The unit ID for which events should be reported.
+        :param callback: The callback function.
+        """
+        self._switch_event_callbacks.setdefault(unit_id, []).append(callback)
+
+    def unregister_switch_event_updates(self, unit_id: int, callback: Callable) -> None:
+        """Unregister a callback for switch event updates.
+
+        :param unit_id: The unit ID for which events should no longer be reported.
+        :param callback: The callback function.
+        """
+        if unit_id in self._switch_event_callbacks:
+            self._switch_event_callbacks[unit_id].remove(callback)
+
     @callback
     def _unit_changed_handler(self, unit: Unit) -> None:
         if unit.deviceId not in self._callback_map:
             return
         for c in self._callback_map[unit.deviceId]:
             c(unit)
+
+    @callback
+    def _switch_event_handler(self, event_data: dict) -> None:
+        """Handle switch events from casambi-bt-revamped.
+        
+        Event data structure:
+        - unit_id: Device ID
+        - button: Button number (1-8)
+        - event: "button_press", "button_release", "button_hold", "button_release_after_hold"
+        - message_type, action, flags, extra_data: Protocol details
+        """
+        unit_id = event_data.get("unit_id")
+        button = event_data.get("button")
+        event_type = event_data.get("event")
+
+        # Fire HA event
+        self.hass.bus.async_fire(
+            f"{DOMAIN}_button_event",
+            {
+                "device_id": self.casa.networkId,
+                "unit_id": unit_id,
+                "button": button,
+                "event_type": event_type,
+            },
+        )
+
+        # Notify registered callbacks
+        if unit_id in self._switch_event_callbacks:
+            for callback in self._switch_event_callbacks[unit_id]:
+                callback(event_data)
 
     @callback
     def _bluetooth_callback(

@@ -29,24 +29,133 @@ Add this repository as custom repository in the HACS store (HACS -> integrations
 
 ## Features
 
-Functionality exposed to HA:
-- Lights
-- Light groups
-- Scenes
+### ⚡ Version 0.3.0 - Enhanced Functionality
 
-Supported control types:
+This version includes major upgrades powered by `casambi-bt-revamped`:
+
+#### Platforms & Entities
+- **Lights** - Full dimming, RGB, RGBW (fixed detection), color temperature, and XY color support
+- **Light Groups** - Control multiple lights as one entity
+- **Scenes** - Activate Casambi scenes
+- **Switches** - Dedicated on/off relay devices (non-dimmable)
+- **Events** - Button press/release/hold events for switch devices
+- **Binary Sensors** - Connection status
+- **Numbers** - Adjust scene/fixture parameters
+
+#### Button Switch Support
+Button switches (like SIQITECH SI-D1CB103 6-button switches) are now properly detected and exposed as **Event entities** rather than lights:
+- Each button creates its own event entity
+- Events: `press`, `release`, `hold`, `release_after_hold`
+- Visible in the UI and usable in automations
+- Device triggers available in automation editor
+
+#### RGBW Fixture Detection
+PWM controllers with RGBW capabilities are now correctly identified:
+- Checks fixture mode/profile for "RGB/White" patterns
+- Detects known RGBW models (e.g., CBU-PWM4)
+- No more RGB-only misidentification
+
+### Supported Control Types
 - Dimmer
 - White
-- Rgb
+- RGB
+- RGBW *(enhanced detection)*
 - OnOff
-- Temperature (Only for units since there are some open problems for groups.)
+- Temperature (only for units)
 - Vertical
+- ColorSource
+- XY
 
-Not supported yet:
-- Switches
+### Not Supported Yet
 - Sensors
-- Additional control types (e.g. temperature, ...)
 - Networks with classic firmware
+
+### Migration from 0.2.x
+
+**Automatic Migration**: If you're upgrading from version 0.2.x:
+1. Button switches previously shown as lights will now appear as event entities
+2. RGBW fixtures will show correct color mode (may require reconfiguration in automations)
+3. On/off relay devices will become switch entities instead of lights
+4. Existing light, scene, and group entities will continue to work normally
+
+**What to Check After Upgrade**:
+- Review automations using button switches (now event entities)
+- Check RGBW light controls show the white channel
+- Verify relay switches appear in the switch domain
+
+## Usage Examples
+
+### Button Switch Events in Automations
+
+#### Using Device Triggers (Recommended)
+The easiest way to use button switches in automations is through device triggers:
+
+```yaml
+automation:
+  - alias: "Kitchen Switch Button 1 Press"
+    trigger:
+      - platform: device
+        domain: casambi_bt
+        device_id: YOUR_DEVICE_ID
+        type: button_press
+        subtype: button_1
+    action:
+      - service: light.toggle
+        target:
+          entity_id: light.kitchen_ceiling
+```
+
+#### Using Event Entities
+You can also use the event entities directly:
+
+```yaml
+automation:
+  - alias: "Kitchen Switch Button 2 Hold"
+    trigger:
+      - platform: state
+        entity_id: event.kitchen_switch_button_2
+        to: hold
+    action:
+      - service: light.turn_on
+        target:
+          entity_id: light.kitchen_ceiling
+        data:
+          brightness: 255
+```
+
+#### Using HA Events
+For advanced use cases, listen to raw Home Assistant events:
+
+```yaml
+automation:
+  - alias: "Any Button Press"
+    trigger:
+      - platform: event
+        event_type: casambi_bt_button_event
+    condition:
+      - condition: template
+        value_template: "{{ trigger.event.data.event_type == 'button_press' }}"
+    action:
+      - service: notify.mobile_app
+        data:
+          message: "Button {{ trigger.event.data.button }} pressed on unit {{ trigger.event.data.unit_id }}"
+```
+
+### Relay Switch Control
+
+Relay switches appear as standard Home Assistant switch entities:
+
+```yaml
+automation:
+  - alias: "Turn on relay at sunrise"
+    trigger:
+      - platform: sun
+        event: sunrise
+    action:
+      - service: switch.turn_on
+        target:
+          entity_id: switch.outdoor_relay
+```
 
 ## Reporting issues
 
